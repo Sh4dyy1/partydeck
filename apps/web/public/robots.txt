@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://partydeck.app/sitemap.xml

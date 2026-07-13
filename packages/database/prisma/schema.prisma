@@ -1,0 +1,454 @@
+// ─────────────────────────────────────────────────────────────
+// PartyDeck — Prisma schema
+// PostgreSQL. Covers auth, parties, realtime chat, sync, social,
+// notifications, moderation and audit.
+// ─────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+  // native  → local dev machine (Windows/macOS/Linux)
+  // linux-musl-openssl-3.0.x → node:20-alpine Docker image
+  // debian-openssl-3.0.x     → Railway / most Linux hosts
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── Enums ───────────────────────────
+
+enum GlobalRole {
+  ADMIN
+  MODERATOR
+  MEMBER
+  GUEST
+}
+
+enum OAuthProvider {
+  TWITCH
+  DISCORD
+  GOOGLE
+}
+
+enum PartyVisibility {
+  PUBLIC
+  PRIVATE
+  PASSWORD
+  INVITE_ONLY
+}
+
+enum PartyStatus {
+  LIVE
+  PAUSED
+  ENDED
+  SCHEDULED
+}
+
+enum PartyRole {
+  HOST
+  MODERATOR
+  MEMBER
+}
+
+enum MemberState {
+  ACTIVE
+  KICKED
+  BANNED
+  LEFT
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  REVOKED
+}
+
+enum MessageType {
+  TEXT
+  SYSTEM
+  GIF
+  EMOTE
+}
+
+enum FriendStatus {
+  PENDING
+  ACCEPTED
+  BLOCKED
+}
+
+enum NotificationType {
+  PARTY_INVITE
+  FRIEND_ONLINE
+  FRIEND_REQUEST
+  STREAM_STARTED
+  HOST_CHANGED
+  MENTION
+  ACHIEVEMENT
+  SYSTEM
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWING
+  RESOLVED
+  DISMISSED
+}
+
+enum SyncAction {
+  PLAY
+  PAUSE
+  SEEK
+  REPLAY
+  CHANGE_STREAM
+  COUNTDOWN
+}
+
+// ─────────────────────────── Core: User ───────────────────────
+
+model User {
+  id            String     @id @default(cuid())
+  email         String?    @unique
+  username      String     @unique
+  displayName   String?
+  avatarUrl     String?
+  bannerUrl     String?
+  bio           String?    @db.Text
+  role          GlobalRole @default(MEMBER)
+  isBanned      Boolean    @default(false)
+  isOnline      Boolean    @default(false)
+  lastSeenAt    DateTime?
+  socialLinks   Json?      // { twitter, youtube, discord, ... }
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  oauthAccounts OAuthAccount[]
+  sessions      Session[]
+  hostedParties Party[]         @relation("PartyHost")
+  memberships   PartyMember[]
+  messages      Message[]
+  reactions     Reaction[]
+  sentInvites   Invitation[]    @relation("InviteSender")
+  receivedInvites Invitation[]  @relation("InviteRecipient")
+  notifications Notification[]
+  friendsA      Friendship[]    @relation("FriendA")
+  friendsB      Friendship[]    @relation("FriendB")
+  achievements  UserAchievement[]
+  stats         UserStats?
+  reportsMade   Report[]        @relation("Reporter")
+  reportsAgainst Report[]       @relation("ReportedUser")
+  auditLogs     AuditLog[]
+  twitchProfile TwitchProfile?
+
+  @@index([role])
+  @@index([isOnline])
+}
+
+model UserStats {
+  id            String @id @default(cuid())
+  userId        String @unique
+  user          User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hoursWatched  Float  @default(0)
+  partiesJoined Int    @default(0)
+  partiesHosted Int    @default(0)
+  messagesSent  Int    @default(0)
+  updatedAt     DateTime @updatedAt
+}
+
+// ─────────────────────── Auth: OAuth + Session ────────────────
+
+model OAuthAccount {
+  id                String        @id @default(cuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          OAuthProvider
+  providerAccountId String
+  accessToken       String?       @db.Text
+  refreshToken      String?       @db.Text
+  scope             String?
+  tokenExpiresAt    DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash String   @unique
+  userAgent        String?
+  ip               String?
+  rememberMe       Boolean  @default(false)
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ─────────────────────── Twitch integration ───────────────────
+
+model TwitchProfile {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  twitchId       String   @unique
+  login          String
+  displayName    String?
+  profileImage   String?
+  followerCount  Int      @default(0)
+  isLive         Boolean  @default(false)
+  favoriteChannels Json?  // string[] of channel logins
+  updatedAt      DateTime @updatedAt
+}
+
+model Stream {
+  id           String   @id @default(cuid())
+  twitchUserId String                   // broadcaster id
+  channelLogin String                   // e.g. "shroud"
+  title        String?
+  category     String?
+  language     String?
+  thumbnailUrl String?
+  viewerCount  Int      @default(0)
+  isLive       Boolean  @default(false)
+  startedAt    DateTime?
+  updatedAt    DateTime @updatedAt
+  createdAt    DateTime @default(now())
+
+  parties      Party[]
+
+  @@unique([channelLogin])
+  @@index([isLive])
+}
+
+// ─────────────────────────── Parties ──────────────────────────
+
+model Party {
+  id           String          @id @default(cuid())
+  code         String          @unique          // shareable join code
+  name         String
+  description  String?         @db.Text
+  visibility   PartyVisibility @default(PUBLIC)
+  status       PartyStatus     @default(LIVE)
+  passwordHash String?                          // for PASSWORD visibility
+  game         String?
+  language     String          @default("en")
+  maxUsers     Int             @default(50)
+  hostId       String
+  host         User            @relation("PartyHost", fields: [hostId], references: [id])
+  streamId     String?
+  stream       Stream?         @relation(fields: [streamId], references: [id])
+
+  // sync state (host-authoritative)
+  isSynced     Boolean         @default(true)
+  playbackAt   Float           @default(0)      // seconds
+  isPlaying    Boolean         @default(true)
+  lastSyncAt   DateTime?
+
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  endedAt      DateTime?
+
+  members      PartyMember[]
+  messages     Message[]
+  invitations  Invitation[]
+  reactions    Reaction[]
+  syncEvents   SyncEvent[]
+
+  @@index([visibility, status])
+  @@index([hostId])
+  @@index([game])
+}
+
+model PartyMember {
+  id        String      @id @default(cuid())
+  partyId   String
+  party     Party       @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      PartyRole   @default(MEMBER)
+  state     MemberState @default(ACTIVE)
+  isMuted   Boolean     @default(false)
+  joinedAt  DateTime    @default(now())
+  leftAt    DateTime?
+
+  @@unique([partyId, userId])
+  @@index([userId])
+  @@index([partyId, state])
+}
+
+model Invitation {
+  id          String       @id @default(cuid())
+  partyId     String
+  party       Party        @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  senderId    String
+  sender      User         @relation("InviteSender", fields: [senderId], references: [id])
+  recipientId String?
+  recipient   User?        @relation("InviteRecipient", fields: [recipientId], references: [id])
+  token       String       @unique @default(cuid())
+  status      InviteStatus @default(PENDING)
+  expiresAt   DateTime?
+  createdAt   DateTime     @default(now())
+
+  @@index([partyId])
+  @@index([recipientId])
+}
+
+// ─────────────────────────── Chat ─────────────────────────────
+
+model Message {
+  id         String      @id @default(cuid())
+  partyId    String
+  party      Party       @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  authorId   String?
+  author     User?       @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  type       MessageType @default(TEXT)
+  content    String      @db.Text
+  isPinned   Boolean     @default(false)
+  isDeleted  Boolean     @default(false)
+  replyToId  String?
+  replyTo    Message?    @relation("MessageReplies", fields: [replyToId], references: [id])
+  replies    Message[]   @relation("MessageReplies")
+  mentions   Json?       // string[] of userIds
+  createdAt  DateTime    @default(now())
+  editedAt   DateTime?
+
+  reactions  Reaction[]
+
+  @@index([partyId, createdAt])
+  @@index([authorId])
+}
+
+model Reaction {
+  id        String   @id @default(cuid())
+  emoji     String
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messageId String?
+  message   Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  partyId   String?
+  party     Party?   @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, userId, emoji])
+  @@index([partyId])
+}
+
+// ─────────────────────── Sync event log ───────────────────────
+
+model SyncEvent {
+  id        String     @id @default(cuid())
+  partyId   String
+  party     Party      @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  action    SyncAction
+  position  Float      @default(0)   // seconds
+  issuedBy  String                   // userId of host/mod
+  createdAt DateTime   @default(now())
+
+  @@index([partyId, createdAt])
+}
+
+// ─────────────────────────── Social ───────────────────────────
+
+model Friendship {
+  id          String       @id @default(cuid())
+  requesterId String
+  requester   User         @relation("FriendA", fields: [requesterId], references: [id], onDelete: Cascade)
+  addresseeId String
+  addressee   User         @relation("FriendB", fields: [addresseeId], references: [id], onDelete: Cascade)
+  status      FriendStatus @default(PENDING)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId, status])
+}
+
+// ─────────────────── Notifications & gamification ─────────────
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  body      String?          @db.Text
+  data      Json?            // deep-link payload
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  @@index([userId, isRead])
+}
+
+model Achievement {
+  id          String   @id @default(cuid())
+  key         String   @unique          // e.g. "FIRST_PARTY"
+  name        String
+  description String
+  icon        String?
+  points      Int      @default(0)
+
+  users       UserAchievement[]
+}
+
+model UserAchievement {
+  id            String      @id @default(cuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievementId String
+  achievement   Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+  unlockedAt    DateTime    @default(now())
+
+  @@unique([userId, achievementId])
+}
+
+// ────────────────────── Moderation & audit ────────────────────
+
+model Report {
+  id            String       @id @default(cuid())
+  reporterId    String
+  reporter      User         @relation("Reporter", fields: [reporterId], references: [id])
+  reportedUserId String?
+  reportedUser  User?        @relation("ReportedUser", fields: [reportedUserId], references: [id])
+  partyId       String?
+  messageId     String?
+  reason        String
+  details       String?      @db.Text
+  status        ReportStatus @default(OPEN)
+  createdAt     DateTime     @default(now())
+  resolvedAt    DateTime?
+
+  @@index([status])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action    String                 // e.g. "party.kick_user"
+  entity    String?                // e.g. "Party:abc"
+  metadata  Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model FeatureFlag {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  description String?
+  enabled     Boolean  @default(false)
+  rollout     Int      @default(0)   // 0-100 %
+  updatedAt   DateTime @updatedAt
+}

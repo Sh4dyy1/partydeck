@@ -1,0 +1,104 @@
+# ─────────────────────────────────────────────────────────────
+# PartyDeck .gitignore — safe for a PUBLIC repository
+# ─────────────────────────────────────────────────────────────
+
+# ── Dependencies ──
+node_modules/
+.pnp
+.pnp.js
+.yarn/
+
+# ── Build outputs ──
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# ── Environment / secrets (NEVER commit) ──
+.env
+.env.*
+.env.local
+.env.development
+.env.development.local
+.env.production
+.env.production.local
+.env.test
+.env.test.local
+!.env.example
+
+# ── Keys, certificates, credentials ──
+*.pem
+*.key
+*.crt
+*.cer
+*.der
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.asc
+*.gpg
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+id_dsa
+id_ecdsa
+*.ppk
+.ssh/
+secrets/
+*secret*.json
+*credentials*.json
+gha-creds-*.json
+service-account*.json
+serviceAccountKey*.json
+*-credentials.json
+
+# ── Cloud / tool credential files ──
+.aws/
+.azure/
+.gcloud/
+.vercel/
+.railway/
+.npmrc
+.terraform/
+*.tfvars
+!*.tfvars.example
+
+# ── Databases ──
+*.sqlite
+*.sqlite3
+*.db
+packages/database/prisma/*.db
+
+# ── Logs ──
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+logs/
+
+# ── Testing / coverage ──
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+
+# ── Caches ──
+.turbo/
+.cache/
+.eslintcache
+
+# ── Editor / OS ──
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Claude Code local settings (personal)
+.claude/settings.local.json

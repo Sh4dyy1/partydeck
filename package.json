@@ -1,0 +1,43 @@
+{
+  "name": "partydeck",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PartyDeck — enterprise-grade Twitch watch party platform. Synchronized viewing, realtime chat & voice, host controls.",
+  "license": "MIT",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "node scripts/dev-all.mjs",
+    "dev:all": "node scripts/dev-all.mjs",
+    "dev:web": "npm run dev --workspace @partydeck/web",
+    "dev:api": "npm run dev --workspace @partydeck/api",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "verify": "node scripts/verify.mjs",
+    "health": "node scripts/health.mjs",
+    "db:generate": "prisma generate --schema packages/database/prisma/schema.prisma",
+    "db:migrate": "prisma migrate deploy --schema packages/database/prisma/schema.prisma",
+    "db:migrate:dev": "prisma migrate dev --schema packages/database/prisma/schema.prisma",
+    "db:seed": "node --import tsx --env-file=.env packages/database/prisma/seed.ts",
+    "db:studio": "prisma studio --schema packages/database/prisma/schema.prisma",
+    "db:reset": "prisma migrate reset --schema packages/database/prisma/schema.prisma",
+    "infra:up": "docker compose up -d postgres redis",
+    "infra:down": "docker compose down",
+    "tools:up": "docker compose --profile tools up -d",
+    "docker:up": "docker compose --profile full up -d --build",
+    "docker:down": "docker compose --profile full down"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "prettier": "^3.3.3",
+    "prisma": "^5.22.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  }
+}
